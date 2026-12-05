@@ -1,47 +1,81 @@
-#!/usr/bin/env python3
-"""Write the front page image to $MAKEFUN_OUTPUT_DIR/entry.png.
+"""News front page entry runner.
 
-The image is baked into this repo as entry.png; this program just copies
-it to the output directory. No network, no clock reads: identical bytes
-on every run.
+Copies the pre-rendered front-page image (entry.png, stored next to this
+script) into the output directory chosen through the MAKEFUN_OUTPUT_DIR
+environment variable, falling back to /output. Nothing is drawn or fetched
+here; the image is a fixed asset produced during the build. The copy is
+deterministic: the same input bytes always produce the same output bytes.
 """
 
+import hashlib
 import os
 import shutil
-from pathlib import Path
+import sys
 
-HERE = Path(__file__).resolve().parent
-SRC = HERE / "entry.png"
-
-
-def resolve_output_dir():
-    """Return the directory the entry image must be written to.
-
-    Reads $MAKEFUN_OUTPUT_DIR, falling back to /output, and creates the
-    directory (including parents) so the later copy never fails on a
-    missing path.
-    """
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    return out_dir
+DEFAULT_OUTPUT_DIR = "/output"
+ASSET_NAME = "entry.png"
 
 
-def copy_entry_image(src, dest_dir):
-    """Copy the baked-in front page image into dest_dir.
+def _resolve_output_dir():
+    """Return the directory the image should be copied into."""
+    raw = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if raw is None or raw == "":
+        return DEFAULT_OUTPUT_DIR
+    return raw
 
-    Returns the full path of the written file. Uses a plain byte copy so
-    the output is exactly the baked-in entry.png on every run.
-    """
-    dest = dest_dir / "entry.png"
-    shutil.copyfile(src, dest)
-    return dest
+
+def _source_path():
+    """Return the path of entry.png beside this script."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(here, ASSET_NAME)
+
+
+def _destination_path(output_dir):
+    return os.path.join(output_dir, ASSET_NAME)
+
+
+def _ensure_parent_dir(path):
+    """Create the parent directory of path (including parents) if needed."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def _copy_asset(source, destination):
+    """Copy the image bytes, creating the target directory if needed."""
+    _ensure_parent_dir(destination)
+    shutil.copyfile(source, destination)
+    return destination
+
+
+def _digest(path):
+    """Return the SHA-256 hex digest of a file's bytes."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def _report(written):
+    """Print where the image landed and its digest."""
+    print(f"wrote {written}")
+    print(f"sha256 {_digest(written)}")
 
 
 def main():
-    out_dir = resolve_output_dir()
-    written = copy_entry_image(SRC, out_dir)
-    print("wrote %s" % written)
+    output_dir = _resolve_output_dir()
+    source = _source_path()
+    destination = _destination_path(output_dir)
+
+    if not os.path.isfile(source):
+        print(f"missing asset: {source}", file=sys.stderr)
+        return 1
+
+    written = _copy_asset(source, destination)
+    _report(written)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
